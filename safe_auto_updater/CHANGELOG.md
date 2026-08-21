@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+- Fixed `403 Forbidden` during update checks for manager-role apps using the Supervisor v1 API.
+- Use the v1-compatible `/refresh_updates` endpoint instead of `/reload_updates`.
+- Report the corrected app version in startup logs and API User-Agent at runtime.
+
 ## 0.1.1
 
 - Fixed Supervisor API authentication when running from the Home Assistant base image.
