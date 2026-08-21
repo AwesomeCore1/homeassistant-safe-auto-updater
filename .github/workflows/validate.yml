@@ -1,0 +1,29 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile Python
+        run: python -m py_compile safe_auto_updater/app.py
+      - name: Run logic tests
+        run: |
+          python -m pip install --disable-pip-version-check pytest
+          python -m pytest -q safe_auto_updater/tests
+      - name: Check required repository files
+        run: |
+          test -f repository.yaml
+          test -f safe_auto_updater/config.yaml
+          test -f safe_auto_updater/Dockerfile
+          test -f safe_auto_updater/DOCS.md
