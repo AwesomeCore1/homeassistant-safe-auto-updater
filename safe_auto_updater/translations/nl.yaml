@@ -1,0 +1,34 @@
+configuration:
+  update_time:
+    name: Updatetijd
+    description: Lokale tijd waarop de dagelijkse updaterun start.
+  timezone:
+    name: Tijdzone
+    description: IANA-tijdzone die voor de planning wordt gebruikt.
+  backup_before_update:
+    name: Eerst backup maken
+    description: Maak één volledige backup voordat geselecteerde updates worden geïnstalleerd.
+  backup_name_prefix:
+    name: Backupnaam-prefix
+    description: Voorvoegsel voor automatisch gemaakte backups.
+  update_addons:
+    name: Apps/add-ons bijwerken
+    description: Werk geïnstalleerde Store-apps/add-ons één voor één bij.
+  update_core:
+    name: Home Assistant Core bijwerken
+    description: Installeer Core-updates na apps/add-ons.
+  update_os:
+    name: Home Assistant OS bijwerken
+    description: Installeer HAOS-updates als laatste.
+  reboot_after_os_update:
+    name: Herstarten na HAOS-update
+    description: Herstart de host automatisch nadat HAOS is bijgewerkt.
+  core_dot_zero_delay_days:
+    name: Core .0-releases uitstellen
+    description: Aantal dagen dat maandelijkse Core .0-releases na eerste detectie worden uitgesteld.
+  catch_up_missed_run:
+    name: Gemiste run inhalen
+    description: Voer de update later dezelfde dag uit als het geplande tijdstip is gemist.
+  exclude_addons:
+    name: Uitgesloten apps/add-ons
+    description: Supervisor-slugs die nooit automatisch mogen worden bijgewerkt.
