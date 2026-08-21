@@ -17,10 +17,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Publish immutable releases
+      - name: Publish current immutable release
         uses: actions/github-script@v7
         with:
           script: |
@@ -34,60 +32,29 @@ jobs:
               return;
             }
 
-            const currentVersion = match[1].trim();
-            const releases = [
-              {
-                version: '0.1.0',
-                target: '9502669bf2c5dd80cdb641f4a41da9b8864f4e3a',
-                body: 'Initial experimental release. Scheduled updates, full backups, sequential app/Core/HAOS updates, reboot recovery and Ingress dashboard.'
-              },
-              {
-                version: '0.1.1',
-                target: 'fbffe7110a5ebaa870f4fcd4eebf9561b90f502a',
-                body: 'Fix Supervisor token availability by starting through Home Assistant with-contenv.'
-              },
-              {
-                version: '0.1.2',
-                target: 'f7fc76b15774b3a5329a19c43abe8a8fde3054ac',
-                body: 'Fix Supervisor manager-role update refresh permissions by using the v1-compatible refresh endpoint.'
-              },
-              {
-                version: '0.1.3',
-                target: '414acee2dd72b0befe2728ea3d9994d96a64d441',
-                body: 'Introduce immutable versioning and automated GitHub Release publishing.'
-              },
-              {
-                version: '0.1.4',
-                target: 'a7efe0eb3b7223b4f087943dce06d8f0c031ee70',
-                body: 'First fully consistent immutable release. Runtime version is derived from BUILD_VERSION and Supervisor v1 refresh compatibility is retained.'
-              }
-            ];
+            const version = match[1].trim();
+            const tag = `v${version}`;
 
-            if (!releases.some(item => item.version === currentVersion)) {
-              releases.push({ version: currentVersion, target: context.sha, body: null });
+            try {
+              const existing = await github.rest.repos.getReleaseByTag({ owner, repo, tag });
+              core.info(`${tag}: release already exists at ${existing.data.html_url}`);
+              return;
+            } catch (error) {
+              if (error.status !== 404) throw error;
             }
 
-            for (const item of releases) {
-              const tag = `v${item.version}`;
+            // Do not target historical commits here. GitHub's built-in GITHUB_TOKEN
+            // cannot create a release/tag for an older commit when that commit has
+            // different .github/workflows content. Omitting target_commitish makes
+            // GitHub create the tag at the current default-branch HEAD.
+            const created = await github.rest.repos.createRelease({
+              owner,
+              repo,
+              tag_name: tag,
+              name: `Safe Auto Updater ${version}`,
+              generate_release_notes: true,
+              draft: false,
+              prerelease: false,
+            });
 
-              try {
-                await github.rest.repos.getReleaseByTag({ owner, repo, tag });
-                core.info(`${tag}: release already exists`);
-                continue;
-              } catch (error) {
-                if (error.status !== 404) throw error;
-              }
-
-              await github.rest.repos.createRelease({
-                owner,
-                repo,
-                tag_name: tag,
-                target_commitish: item.target,
-                name: `Safe Auto Updater ${item.version}`,
-                body: item.body || undefined,
-                generate_release_notes: !item.body,
-                draft: false,
-                prerelease: false,
-              });
-              core.info(`${tag}: release published`);
-            }
+            core.info(`${tag}: release published at ${created.data.html_url}`);
