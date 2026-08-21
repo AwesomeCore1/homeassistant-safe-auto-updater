@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Fixed Supervisor API authentication when running from the Home Assistant base image.
+- Start the updater through `with-contenv` so `SUPERVISOR_TOKEN` is available to the Python process.
+- No additional Home Assistant permissions were added; `hassio_api: true` with the `manager` role remains in use.
+
 ## 0.1.0
 
 - Initial release.
