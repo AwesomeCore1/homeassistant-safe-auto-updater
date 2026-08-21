@@ -6,7 +6,6 @@ on:
       - main
     paths:
       - "safe_auto_updater/config.yaml"
-      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
@@ -21,89 +20,87 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Backfill historical releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
+      - name: Publish immutable releases
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
 
-          publish_if_missing() {
-            local tag="$1"
-            local target="$2"
-            local title="$3"
-            local notes="$4"
+            const config = fs.readFileSync('safe_auto_updater/config.yaml', 'utf8');
+            const match = config.match(/^version:\s*["']?([^"'\n]+)["']?/m);
+            if (!match) {
+              core.setFailed('Could not determine version from safe_auto_updater/config.yaml');
+              return;
+            }
 
-            if gh release view "$tag" >/dev/null 2>&1; then
-              echo "$tag already published"
-              return 0
-            fi
+            const currentVersion = match[1].trim();
+            const historical = [
+              {
+                version: '0.1.0',
+                target: '9502669bf2c5dd80cdb641f4a41da9b8864f4e3a',
+                body: 'Initial experimental release. Scheduled updates, full backups, sequential app/Core/HAOS updates, reboot recovery and Ingress dashboard.'
+              },
+              {
+                version: '0.1.1',
+                target: 'fbffe7110a5ebaa870f4fcd4eebf9561b90f502a',
+                body: 'Fix Supervisor token availability by starting through Home Assistant with-contenv.'
+              },
+              {
+                version: '0.1.2',
+                target: 'f7fc76b15774b3a5329a19c43abe8a8fde3054ac',
+                body: 'Fix Supervisor manager-role update refresh permissions by using the v1-compatible refresh endpoint.'
+              },
+              {
+                version: '0.1.3',
+                target: '414acee2dd72b0befe2728ea3d9994d96a64d441',
+                body: 'Introduce immutable versioning and automated GitHub Release publishing.'
+              },
+              {
+                version: '0.1.4',
+                target: 'a7efe0eb3b7223b4f087943dce06d8f0c031ee70',
+                body: 'First fully consistent immutable release. Runtime version is derived from BUILD_VERSION and Supervisor v1 refresh compatibility is retained.'
+              }
+            ];
 
-            gh release create "$tag" \
-              --target "$target" \
-              --title "$title" \
-              --notes "$notes"
-          }
+            if (!historical.some(item => item.version === currentVersion)) {
+              historical.push({ version: currentVersion, target: context.sha, body: null });
+            }
 
-          publish_if_missing \
-            "v0.1.0" \
-            "9502669bf2c5dd80cdb641f4a41da9b8864f4e3a" \
-            "Safe Auto Updater 0.1.0" \
-            "Initial experimental release. Scheduled updates, full backups, sequential app/Core/HAOS updates, reboot recovery and Ingress dashboard."
+            for (const item of historical) {
+              const tag = `v${item.version}`;
 
-          publish_if_missing \
-            "v0.1.1" \
-            "fbffe7110a5ebaa870f4fcd4eebf9561b90f502a" \
-            "Safe Auto Updater 0.1.1" \
-            "Fix Supervisor token availability by starting through Home Assistant with-contenv."
+              try {
+                await github.rest.repos.getReleaseByTag({ owner, repo, tag });
+                core.info(`${tag}: release already exists`);
+                continue;
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
 
-          publish_if_missing \
-            "v0.1.2" \
-            "f7fc76b15774b3a5329a19c43abe8a8fde3054ac" \
-            "Safe Auto Updater 0.1.2" \
-            "Fix Supervisor manager-role update refresh permissions by using the v1-compatible refresh endpoint."
+              try {
+                await github.rest.git.getRef({ owner, repo, ref: `tags/${tag}` });
+                core.info(`${tag}: tag already exists`);
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                await github.rest.git.createRef({
+                  owner,
+                  repo,
+                  ref: `refs/tags/${tag}`,
+                  sha: item.target,
+                });
+                core.info(`${tag}: tag created at ${item.target}`);
+              }
 
-          publish_if_missing \
-            "v0.1.3" \
-            "414acee2dd72b0befe2728ea3d9994d96a64d441" \
-            "Safe Auto Updater 0.1.3" \
-            "Introduce immutable versioning and automated GitHub Release publishing."
-
-      - name: Read app version
-        id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(sed -n 's/^version:[[:space:]]*"\([^"]*\)"/\1/p' safe_auto_updater/config.yaml)"
-          if [ -z "$version" ]; then
-            echo "Could not determine version from safe_auto_updater/config.yaml" >&2
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "tag=v$version" >> "$GITHUB_OUTPUT"
-
-      - name: Check whether release already exists
-        id: existing
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        shell: bash
-        run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish current release
-        if: steps.existing.outputs.exists != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          VERSION: ${{ steps.version.outputs.version }}
-        shell: bash
-        run: |
-          gh release create "$TAG" \
-            --target "$GITHUB_SHA" \
-            --title "Safe Auto Updater $VERSION" \
-            --generate-notes
+              await github.rest.repos.createRelease({
+                owner,
+                repo,
+                tag_name: tag,
+                name: `Safe Auto Updater ${item.version}`,
+                body: item.body || undefined,
+                generate_release_notes: !item.body,
+                draft: false,
+                prerelease: false,
+              });
+              core.info(`${tag}: release published`);
+            }
