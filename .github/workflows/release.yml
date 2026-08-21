@@ -63,6 +63,12 @@ jobs:
             "Safe Auto Updater 0.1.2" \
             "Fix Supervisor manager-role update refresh permissions by using the v1-compatible refresh endpoint."
 
+          publish_if_missing \
+            "v0.1.3" \
+            "414acee2dd72b0befe2728ea3d9994d96a64d441" \
+            "Safe Auto Updater 0.1.3" \
+            "Introduce immutable versioning and automated GitHub Release publishing."
+
       - name: Read app version
         id: version
         shell: bash
