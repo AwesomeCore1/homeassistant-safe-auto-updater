@@ -8,12 +8,16 @@ on:
       - "safe_auto_updater/config.yaml"
       - ".github/workflows/release.yml"
   workflow_dispatch:
+  issues:
+    types:
+      - opened
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.event_name != 'issues' || github.event.issue.title == '[release] Publish queued releases'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
