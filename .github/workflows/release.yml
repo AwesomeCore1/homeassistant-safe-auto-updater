@@ -1,0 +1,103 @@
+name: Publish release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "safe_auto_updater/config.yaml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Backfill historical releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          publish_if_missing() {
+            local tag="$1"
+            local target="$2"
+            local title="$3"
+            local notes="$4"
+
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "$tag already published"
+              return 0
+            fi
+
+            gh release create "$tag" \
+              --target "$target" \
+              --title "$title" \
+              --notes "$notes"
+          }
+
+          publish_if_missing \
+            "v0.1.0" \
+            "9502669bf2c5dd80cdb641f4a41da9b8864f4e3a" \
+            "Safe Auto Updater 0.1.0" \
+            "Initial experimental release. Scheduled updates, full backups, sequential app/Core/HAOS updates, reboot recovery and Ingress dashboard."
+
+          publish_if_missing \
+            "v0.1.1" \
+            "fbffe7110a5ebaa870f4fcd4eebf9561b90f502a" \
+            "Safe Auto Updater 0.1.1" \
+            "Fix Supervisor token availability by starting through Home Assistant with-contenv."
+
+          publish_if_missing \
+            "v0.1.2" \
+            "f7fc76b15774b3a5329a19c43abe8a8fde3054ac" \
+            "Safe Auto Updater 0.1.2" \
+            "Fix Supervisor manager-role update refresh permissions by using the v1-compatible refresh endpoint."
+
+      - name: Read app version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version:[[:space:]]*"\([^"]*\)"/\1/p' safe_auto_updater/config.yaml)"
+          if [ -z "$version" ]; then
+            echo "Could not determine version from safe_auto_updater/config.yaml" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether release already exists
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish current release
+        if: steps.existing.outputs.exists != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          gh release create "$TAG" \
+            --target "$GITHUB_SHA" \
+            --title "Safe Auto Updater $VERSION" \
+            --generate-notes
