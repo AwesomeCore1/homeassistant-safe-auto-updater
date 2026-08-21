@@ -1,0 +1,34 @@
+configuration:
+  update_time:
+    name: Update time
+    description: Daily local time at which the update run starts.
+  timezone:
+    name: Time zone
+    description: IANA time zone used for scheduling.
+  backup_before_update:
+    name: Create backup first
+    description: Create one full backup before installing selected updates.
+  backup_name_prefix:
+    name: Backup name prefix
+    description: Prefix used for automatic backup names.
+  update_addons:
+    name: Update apps/add-ons
+    description: Update installed Store-managed apps/add-ons sequentially.
+  update_core:
+    name: Update Home Assistant Core
+    description: Install Core updates after apps/add-ons.
+  update_os:
+    name: Update Home Assistant OS
+    description: Install HAOS updates last.
+  reboot_after_os_update:
+    name: Reboot after HAOS update
+    description: Reboot the host automatically after an HAOS update.
+  core_dot_zero_delay_days:
+    name: Delay Core .0 releases
+    description: Number of days to delay monthly Core .0 releases after first detection.
+  catch_up_missed_run:
+    name: Catch up missed run
+    description: Run later the same day if the scheduled time was missed.
+  exclude_addons:
+    name: Excluded apps/add-ons
+    description: Supervisor slugs that must never be updated automatically.
