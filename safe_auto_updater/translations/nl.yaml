@@ -11,6 +11,12 @@ configuration:
   backup_name_prefix:
     name: Backupnaam-prefix
     description: Voorvoegsel voor automatisch gemaakte backups.
+  backup_retention_days:
+    name: Auto-backups verwijderen na (dagen)
+    description: Verwijder backups van deze app die ouder zijn dan dit aantal dagen. 0 bewaart alles.
+  backup_keep_minimum:
+    name: Nieuwste auto-backups altijd bewaren
+    description: Verwijder nooit de nieuwste zoveel auto-backups, hoe oud ze ook zijn.
   update_addons:
     name: Apps/add-ons bijwerken
     description: Werk geïnstalleerde Store-apps/add-ons één voor één bij.

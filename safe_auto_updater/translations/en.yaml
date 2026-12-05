@@ -11,6 +11,12 @@ configuration:
   backup_name_prefix:
     name: Backup name prefix
     description: Prefix used for automatic backup names.
+  backup_retention_days:
+    name: Delete auto backups after (days)
+    description: Delete this app's own backups older than this many days. 0 keeps all backups.
+  backup_keep_minimum:
+    name: Always keep newest auto backups
+    description: Never delete the newest this-many auto backups, however old they are.
   update_addons:
     name: Update apps/add-ons
     description: Update installed Store-managed apps/add-ons sequentially.
