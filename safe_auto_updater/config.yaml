@@ -1,5 +1,5 @@
 name: Safe Auto Updater
-version: "0.1.4"
+version: "0.1.5"
 slug: safe_auto_updater
 description: Safely updates Home Assistant apps, Core and HAOS on a schedule, with backup and reboot recovery.
 arch:
@@ -28,6 +28,8 @@ options:
   timezone: "Europe/Amsterdam"
   backup_before_update: true
   backup_name_prefix: "Auto update"
+  backup_retention_days: 0
+  backup_keep_minimum: 2
   update_addons: true
   update_core: true
   update_os: true
@@ -40,6 +42,8 @@ schema:
   timezone: str
   backup_before_update: bool
   backup_name_prefix: str
+  backup_retention_days: "int(0,365)"
+  backup_keep_minimum: "int(0,50)"
   update_addons: bool
   update_core: bool
   update_os: bool

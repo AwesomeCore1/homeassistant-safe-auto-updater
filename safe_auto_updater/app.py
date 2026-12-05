@@ -28,6 +28,8 @@ DEFAULTS: dict[str, Any] = {
     "timezone": "Europe/Amsterdam",
     "backup_before_update": True,
     "backup_name_prefix": "Auto update",
+    "backup_retention_days": 0,
+    "backup_keep_minimum": 2,
     "update_addons": True,
     "update_core": True,
     "update_os": True,
@@ -100,6 +102,42 @@ def is_self_addon(addon: dict[str, Any]) -> bool:
     return str(addon.get("slug", "")).lower().endswith(SELF) or str(addon.get("name", "")).lower() == "safe auto updater"
 
 
+def parse_date(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def is_auto_backup(backup: dict[str, Any], prefix: str, tracked: set[str]) -> bool:
+    """True only for full backups this app made: a slug it recorded, or its exact name pattern."""
+    if backup.get("type") not in (None, "full"):
+        return False
+    if str(backup.get("slug", "")) in tracked:
+        return True
+    pattern = re.escape(prefix.strip()) + r" \d{4}-\d{2}-\d{2} \d{2}:\d{2}"
+    return bool(prefix.strip()) and bool(re.fullmatch(pattern, str(backup.get("name", ""))))
+
+
+def backups_to_prune(
+    backups: list[dict[str, Any]],
+    prefix: str,
+    tracked: set[str],
+    retention_days: int,
+    keep_minimum: int,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    """Auto backups older than retention_days, always sparing the newest keep_minimum."""
+    if retention_days <= 0:
+        return []
+    own = [(parse_date(b.get("date")), b) for b in backups if is_auto_backup(b, prefix, tracked)]
+    own = [(d, b) for d, b in own if d is not None]
+    own.sort(key=lambda item: item[0], reverse=True)
+    cutoff = now - timedelta(days=retention_days)
+    return [b for d, b in own[max(keep_minimum, 0):] if d < cutoff]
+
+
 class Updater:
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -125,6 +163,8 @@ class Updater:
         out.setdefault("core_first_seen", {})
         out.setdefault("pending_reboot", None)
         out.setdefault("history", [])
+        out.setdefault("auto_backup_slugs", [])
+        out.setdefault("last_backup_cleanup", None)
         return out
 
     def save(self) -> None:
@@ -225,6 +265,37 @@ class Updater:
                 addons.append(addon)
         return addons, core, os_update, deferred
 
+    def prune_backups(self) -> None:
+        """Delete this app's own backups past the retention period. Never fails the run."""
+        days = int(self.options.get("backup_retention_days", 0) or 0)
+        if days <= 0:
+            return
+        keep = int(self.options.get("backup_keep_minimum", 2) or 0)
+        try:
+            data = api("GET", "/backups", timeout=60) or {}
+            backups = data.get("backups", []) if isinstance(data, dict) else []
+            tracked = {str(x) for x in self.state.get("auto_backup_slugs", [])}
+            prefix = str(self.options.get("backup_name_prefix", "Auto update"))
+            doomed = backups_to_prune(backups, prefix, tracked, days, keep, datetime.now(timezone.utc))
+            deleted: list[str] = []
+            for backup in doomed:
+                slug = str(backup.get("slug", ""))
+                api("DELETE", f"/backups/{urllib.parse.quote(slug, safe='')}", timeout=120)
+                deleted.append(str(backup.get("name") or slug))
+                tracked.discard(slug)
+                self.log(f"Oude backup verwijderd: {backup.get('name')} ({backup.get('date')})")
+            self.state["auto_backup_slugs"] = [s for s in self.state.get("auto_backup_slugs", []) if s in tracked]
+            self.state["last_backup_cleanup"] = {
+                "time": datetime.now(timezone.utc).isoformat(),
+                "deleted": deleted,
+                "retention_days": days,
+            }
+            self.save()
+            if not deleted:
+                self.log(f"Backup-opschoning: niets ouder dan {days} dagen")
+        except Exception as exc:
+            self.log(f"Backup-opschoning mislukt: {exc}", "WARNING")
+
     def verify_core(self, target: str, timeout: int = 600) -> None:
         end = time.time() + timeout
         last = "unknown"
@@ -286,6 +357,7 @@ class Updater:
             if deferred:
                 self.log(deferred, "WARNING")
             if not addons and not core and not os_update:
+                self.prune_backups()
                 self.state["last_result"] = "success"
                 self.set_phase("idle")
                 self.log("Geen installabele updates gevonden")
@@ -295,7 +367,13 @@ class Updater:
                 self.set_phase("backup")
                 name = f"{self.options.get('backup_name_prefix', 'Auto update')} {datetime.now(self.timezone()).strftime('%Y-%m-%d %H:%M')}"
                 result = api("POST", "/backups/new/full", {"name": name}, timeout=1800) or {}
-                self.log(f"Backup gemaakt: {result.get('slug', name) if isinstance(result, dict) else name}")
+                slug = result.get("slug") if isinstance(result, dict) else None
+                if slug:
+                    self.state["auto_backup_slugs"] = (list(self.state.get("auto_backup_slugs", [])) + [str(slug)])[-200:]
+                    self.save()
+                self.log(f"Backup gemaakt: {slug or name}")
+
+            self.prune_backups()
 
             for addon in addons:
                 slug = urllib.parse.quote(str(addon.get("slug", "")), safe="")
@@ -360,7 +438,7 @@ class Updater:
             ok, error = True, None
         except Exception as exc:
             updates, ok, error = self.last_updates, False, str(exc)
-        return {"state": self.state, "next_run": self.next_run(), "updates": updates, "supervisor_ok": ok, "supervisor_error": error, "running": self.lock.locked()}
+        return {"state": self.state, "next_run": self.next_run(), "updates": updates, "supervisor_ok": ok, "supervisor_error": error, "running": self.lock.locked(), "backup_retention_days": int(self.options.get("backup_retention_days", 0) or 0)}
 
     def request(self) -> tuple[bool, str]:
         if self.lock.locked():
@@ -379,8 +457,8 @@ UPDATER = Updater()
 
 DASHBOARD = r'''<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Safe Auto Updater</title><style>
 :root{color-scheme:light dark;font-family:system-ui,sans-serif}body{margin:0;background:#111827;color:#f3f4f6}.w{max-width:1000px;margin:auto;padding:24px}.top{display:flex;justify-content:space-between;gap:16px;align-items:center;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.c{background:#1f2937;border:1px solid #374151;border-radius:12px;padding:16px;margin-top:14px}.l{font-size:12px;color:#9ca3af;text-transform:uppercase}.v{font-size:18px;font-weight:700;margin-top:5px}button{background:#03a9f4;color:white;border:0;border-radius:8px;padding:11px 15px;font-weight:700}button:disabled{opacity:.5}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #374151}pre{white-space:pre-wrap;max-height:360px;overflow:auto}.bad{color:#f87171}.ok{color:#4ade80}@media(prefers-color-scheme:light){body{background:#f3f4f6;color:#111827}.c{background:#fff;border-color:#ddd}th,td{border-color:#eee}}
-</style></head><body><div class="w"><div class="top"><div><h1>Safe Auto Updater</h1><p>Backup → apps → Core → HAOS → reboot → verificatie</p></div><button id="run" onclick="go()">Nu uitvoeren</button></div><div class="grid"><div class="c"><div class="l">Status</div><div class="v" id="phase">…</div></div><div class="c"><div class="l">Volgende run</div><div class="v" id="next">…</div></div><div class="c"><div class="l">Laatste resultaat</div><div class="v" id="result">…</div></div><div class="c"><div class="l">Supervisor</div><div class="v" id="api">…</div></div></div><div class="c"><div class="l">Beschikbare updates</div><div id="updates">…</div></div><div class="c"><div class="l">Laatste fout</div><div id="error">—</div></div><div class="c"><div class="l">Log</div><pre id="log">…</pre></div></div><script>
-const e=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));async function load(){try{let d=await(await fetch('api/status',{cache:'no-store'})).json(),s=d.state||{};phase.textContent=s.phase||'idle';next.textContent=d.next_run?new Date(d.next_run).toLocaleString():'—';result.textContent=s.last_result||'nog niet uitgevoerd';result.className='v '+(s.last_result==='success'?'ok':s.last_result==='failed'?'bad':'');api.textContent=d.supervisor_ok?'verbonden':'fout';api.className='v '+(d.supervisor_ok?'ok':'bad');error.textContent=s.last_error||d.supervisor_error||'—';run.disabled=!!d.running;let u=d.updates||[];updates.innerHTML=u.length?'<table><tr><th>Type</th><th>Naam</th><th>Versie</th></tr>'+u.map(x=>'<tr><td>'+e(x.update_type)+'</td><td>'+e(x.name||'')+'</td><td>'+e(x.version_latest||'')+'</td></tr>').join('')+'</table>':'Geen updates gemeld.';let l=await(await fetch('api/logs',{cache:'no-store'})).json();log.textContent=(l.lines||[]).join('\n')||'Nog geen logregels.'}catch(x){error.textContent=x}}async function go(){run.disabled=true;await fetch('api/run',{method:'POST'});setTimeout(load,700)}load();setInterval(load,5000);
+</style></head><body><div class="w"><div class="top"><div><h1>Safe Auto Updater</h1><p>Backup → apps → Core → HAOS → reboot → verificatie</p></div><button id="run" onclick="go()">Nu uitvoeren</button></div><div class="grid"><div class="c"><div class="l">Status</div><div class="v" id="phase">…</div></div><div class="c"><div class="l">Volgende run</div><div class="v" id="next">…</div></div><div class="c"><div class="l">Laatste resultaat</div><div class="v" id="result">…</div></div><div class="c"><div class="l">Supervisor</div><div class="v" id="api">…</div></div><div class="c"><div class="l">Backup-opschoning</div><div class="v" id="prune">…</div></div></div><div class="c"><div class="l">Beschikbare updates</div><div id="updates">…</div></div><div class="c"><div class="l">Laatste fout</div><div id="error">—</div></div><div class="c"><div class="l">Log</div><pre id="log">…</pre></div></div><script>
+const e=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));async function load(){try{let d=await(await fetch('api/status',{cache:'no-store'})).json(),s=d.state||{};phase.textContent=s.phase||'idle';next.textContent=d.next_run?new Date(d.next_run).toLocaleString():'—';result.textContent=s.last_result||'nog niet uitgevoerd';result.className='v '+(s.last_result==='success'?'ok':s.last_result==='failed'?'bad':'');api.textContent=d.supervisor_ok?'verbonden':'fout';api.className='v '+(d.supervisor_ok?'ok':'bad');error.textContent=s.last_error||d.supervisor_error||'—';run.disabled=!!d.running;let r=d.backup_retention_days,c=s.last_backup_cleanup;prune.textContent=r>0?(r+' dagen bewaren'+(c?' · laatst '+((c.deleted||[]).length)+' verwijderd':'')):'uit (alles bewaren)';let u=d.updates||[];updates.innerHTML=u.length?'<table><tr><th>Type</th><th>Naam</th><th>Versie</th></tr>'+u.map(x=>'<tr><td>'+e(x.update_type)+'</td><td>'+e(x.name||'')+'</td><td>'+e(x.version_latest||'')+'</td></tr>').join('')+'</table>':'Geen updates gemeld.';let l=await(await fetch('api/logs',{cache:'no-store'})).json();log.textContent=(l.lines||[]).join('\n')||'Nog geen logregels.'}catch(x){error.textContent=x}}async function go(){run.disabled=true;await fetch('api/run',{method:'POST'});setTimeout(load,700)}load();setInterval(load,5000);
 </script></body></html>'''
 
 

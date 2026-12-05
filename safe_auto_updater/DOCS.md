@@ -51,6 +51,17 @@ This app does not automatically restore a backup after a failed update. Automati
 
 The default configuration already runs at 04:00 in `Europe/Amsterdam`.
 
+## Backup retention
+
+By default every auto backup is kept. To remove old ones automatically, set:
+
+- `backup_retention_days`: delete this app's backups older than this many days (`0` = keep all).
+- `backup_keep_minimum`: always keep this many of the newest auto backups, whatever their age (default `2`).
+
+Example: `backup_retention_days: 14` with `backup_keep_minimum: 2` keeps two weeks of auto backups, and never drops below the two newest.
+
+Cleanup runs during every scheduled or manual run, also when there are no updates. It only deletes full backups this app created: either a slug it recorded, or a name that exactly matches `<backup_name_prefix> YYYY-MM-DD HH:MM`. Manual backups, Home Assistant's own scheduled backups and add-on update backups are never removed. If you change `backup_name_prefix`, backups made before 0.1.5 under the old prefix are no longer recognised and stay until you delete them yourself.
+
 ## Excluding an app/add-on
 
 Add its Supervisor slug to `exclude_addons`.
